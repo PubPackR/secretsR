@@ -37,11 +37,13 @@ $R = "$env:LOCALAPPDATA\Programs\R\R-4.6.1\bin\Rscript.exe"
 & $R -e "options(buildtools.check=function(a) TRUE); devtools::check(args='--no-manual', error_on='warning')"
 ```
 
-Baseline: **103 expectations passing in 61 tests, 2 skipped, check 0 errors /
-0 warnings** (v0.3.0, 2026-11-06). v0.2.0 measured 125 expectations in 79 tests
-the same day; the difference is the file backend's tests. The check's two notes
-on Windows are environmental and identical on both versions: CRAN incoming
-("New submission") and no pandoc for README.md.
+Baseline: **149 expectations in 73 tests, 5 skipped, check 0 errors /
+0 warnings** (v0.3.1, 2026-12-18, Windows). Three of the five skips are
+Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.0
+measured 103 expectations in 61 tests, 2 skipped (2026-11-06); v0.2.0 measured
+125 in 79, the difference being the file backend's tests. The check's notes on
+Windows are environmental: CRAN incoming ("New submission") and no pandoc for
+README.md, and in a git worktree the hidden `.git` file.
 Integration tests run only with `SECRETSR_INTEGRATION=1` and need GCP access to
 `studyflix-secrets`; that run was 111 at v0.1 and has not been re-measured since.
 
@@ -67,12 +69,16 @@ fail.** Each time the tests were green and the constraint was violated:
 confirm the tests fail.** Reading is not sufficient — all three survived careful
 review and died in seconds under mutation.
 
-Known-good mutations, with expected results:
+Known-good mutations, with expected results (failed expectations):
 
 | Mutation | Expected |
 |---|---|
 | `local_cred_funs(...)` → `cred_funs_set(...)` | 4 failures in `test-backend_gsm-token.R` |
 | delete the `local_cred_funs` line | 2 failures |
+
+**Run each mutation in a fresh R process.** The `cred_funs_set` mutation leaks
+the pruned registry into its process, and the next mutation run in the same
+process then shows 0 failures instead of 2 (seen 2026-12-18).
 
 ## Invariants that must not regress
 
@@ -82,6 +88,14 @@ Known-good mutations, with expected results:
   job that *hangs instead of crashing*. Use `local_cred_funs()`, never
   `cred_funs_set()`, or `bigrquery`/`googlesheets4` in the same process lose
   their auth chain permanently.
+- **Every token request is bounded and quiet, and a refresh that only warns has
+  failed.** The first fetch and every refresh run under
+  `secretsR_httr_config()` (15 s timeout, httr verbose off, since
+  `httr::with_config()` adds to a global `httr::verbose()` rather than replacing
+  it) with gargle's verbosity pinned to `info`. When Google rejects an
+  authorized_user refresh, httr only warns and keeps the old access token, so
+  the refresh handler treats a warning as a failure. A token without an access
+  token is never cached. All four were found by the 2026-12-18 review (0.3.1).
 - **No path returns `NA`, `NULL` or `""`.** Enforced centrally in
   `secretsR_validate()`. The defect this guards is real: a `"google sheets"` typo,
   or version skew between the installed and expected Billomatics, makes
@@ -106,7 +120,9 @@ Known-good mutations, with expected results:
   to**: backend, project, name and version. Until 0.3.0 it also held a hash of
   `file_key` and, for the `file` backend, `getwd()`; both went with that
   backend. `getwd()` stays out deliberately — for `gsm`/`env` it would turn a
-  directory change into an API call, and a test pins that.
+  directory change into an API call, and a test pins that. Since 0.3.1 only
+  `gsm` is cached: `env` reads its variable on every call, so a changed or unset
+  variable is seen.
 - **`secret_get()` is the primary export.** Two others: `secret_cache_clear()`,
   so a long-running process can pick up a rotated secret, and `secret_backend()`
   (v0.2.0), so a consumer can branch on the backend without reaching into `:::`
@@ -124,7 +140,7 @@ Known-good mutations, with expected results:
 
 Two independent reviews found more than has been fixed.
 
-**Test-coverage gaps** — four of five closed in `f20bdd7`; one remains:
+**Test-coverage gaps** — four of five closed in `f20bdd7`, the fifth in 0.3.1:
 
 - ~~No test for the `httr2_http_401` handler.~~ Closed: asserts the message and
   that `.token` **and** `.token_minted_at` are `NULL` afterwards.
@@ -139,11 +155,19 @@ Two independent reviews found more than has been fixed.
   `warning()`, which goes to stderr — the two paths do not agree on a stream.
 - ~~`secret_get_file()`'s default `file_key` is never exercised.~~ Closed, and
   moot since 0.3.0 removed the function.
-- **STILL OPEN** — three empty-string tests are **vacuous on Windows**:
-  `withr::with_envvar(c(X = ""))` *unsets* the variable here, so they take the
-  `is.na` path and never reach the `nzchar()` guard they were written for. The
-  behaviour is real on the Linux server. Either test the logic directly or
-  `skip_on_os("windows")` with a note.
+- ~~Three empty-string tests are vacuous on Windows.~~ Closed in 0.3.1:
+  `withr::with_envvar(c(X = ""))` *unsets* the variable on Windows, so they took
+  the unset path there. They are now skipped on Windows with a note, and each
+  first asserts that the variable is set and empty, so on the Linux CI runner
+  they cannot pass by taking the unset path either.
+
+**Open from the 2026-12-18 review** (0.3.1 fixed the rest):
+
+- **A network failure during the token fetch is reported as a rejected key or a
+  missing login.** `gargle::token_fetch()` turns every error into `NULL`, so
+  `secretsR_no_credentials_message()` can only guess from the disk. The fix wraps
+  the registered credential functions, the area of the three guards above that
+  could not fail. Ticket: https://app.asana.com/0/0/1221656190033209/f
 
 **Design items deferred:**
 

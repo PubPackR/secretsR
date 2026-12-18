@@ -60,10 +60,14 @@ secretsR_backend <- function() {
 #'   1. The marker file. Absent inside the Shiny container, which mounts neither
 #'      /etc/studyflix nor an environment block (spec 3.4) - so on its own this
 #'      guard is inert on the internet-facing host, i.e. fail-open.
-#'   2. A readable service-account key at GOOGLE_APPLICATION_CREDENTIALS. This
-#'      travels with the deployment by construction: an actor who can set
-#'      environment variables cannot remove it without also breaking
-#'      authentication entirely.
+#'   2. A file at GOOGLE_APPLICATION_CREDENTIALS. This travels with the
+#'      deployment by construction: an actor who can set environment variables
+#'      cannot remove it without also breaking authentication entirely. Only
+#'      the file's existence is checked, not that it is a service-account key,
+#'      on purpose: requiring a key that parses would switch the guard off
+#'      whenever the key is damaged, and in the Shiny container this is the only
+#'      signal. A laptop that points the variable at its own ADC file is
+#'      therefore treated as production too.
 #'
 #' @return TRUE if either signal is present.
 #' @noRd

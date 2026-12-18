@@ -9,9 +9,10 @@ secret_get(name, version = "latest", file_key = NULL)
 \arguments{
 \item{name}{Secret name, e.g. "studyflix-billomat-api-key".}
 
-\item{version}{Version to read. Defaults to "latest". Pin an explicit version
-for incident response - a disabled newest version makes "latest" fail
-rather than fall back (spec 5.13).}
+\item{version}{Version to read: "latest" (the default) or a version number,
+as a string such as "3" or as a whole number. Pin an explicit version for
+incident response - a disabled newest version makes "latest" fail rather
+than fall back (spec 5.13).}
 
 \item{file_key}{Removed with the file backend in 0.3.0. It stays in the
 signature for this release only, so that a caller still passing it stops

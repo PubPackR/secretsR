@@ -14,8 +14,23 @@ test_that("a missing env var errors and names the variable", {
 })
 
 test_that("an empty env var is treated as missing, not as an empty secret", {
-  withr::with_envvar(c(SF_SECRET_STUDYFLIX_TEST = ""),
-                     expect_error(secret_get_env("studyflix-test")))
+  # On Windows, setting a variable to "" unsets it, so this test would take the
+  # unset path there and pass without reaching the empty-string check it is for.
+  # The first expectation proves the variable is set and empty.
+  skip_on_os("windows")
+  withr::with_envvar(c(SF_SECRET_STUDYFLIX_TEST = ""), {
+    expect_identical(Sys.getenv("SF_SECRET_STUDYFLIX_TEST", unset = NA), "")
+    expect_error(secret_get_env("studyflix-test"), "SF_SECRET_STUDYFLIX_TEST")
+  })
+})
+
+test_that("a name that maps to the backend switch is refused", {
+  # It would return SF_SECRET_BACKEND's own value, "env", as if it were the credential.
+  withr::with_envvar(c(SF_SECRET_BACKEND = "env"), {
+    for (name in c("backend", "BACKEND", "Backend")) {
+      expect_error(secret_get_env(name), "maps to SF_SECRET_BACKEND")
+    }
+  })
 })
 
 test_that("the error names the variable, not its value", {
