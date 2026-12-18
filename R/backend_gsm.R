@@ -78,23 +78,33 @@ secretsR_no_credentials_message <- function() {
       "no Application Default Credentials found, and GOOGLE_APPLICATION_CREDENTIALS is not set.",
       "On a laptop run: gcloud auth application-default login",
       "On a server point GOOGLE_APPLICATION_CREDENTIALS at the service-account key.",
-      sep = "\n"))
+      sep = "\n"
+    ))
   }
   if (!file.exists(gac)) {
     return(sprintf("GOOGLE_APPLICATION_CREDENTIALS points at '%s', which does not exist.", gac))
   }
   if (file.access(gac, mode = 4) != 0) {
-    return(sprintf("GOOGLE_APPLICATION_CREDENTIALS '%s' exists but is not readable by this process (uid mismatch on a 0400 key?).", gac))
+    return(sprintf(
+      paste0("GOOGLE_APPLICATION_CREDENTIALS '%s' exists but is not readable by this process ",
+             "(uid mismatch on a 0400 key?)."),
+      gac
+    ))
   }
-  parsed <- tryCatch(jsonlite::fromJSON(gac), error = function(e) NULL)
+  # Silent on purpose (H21): the NULL becomes the "not valid ... JSON" message below.
+  # jsonlite's own error quotes the bytes around the parse error, which in a key file can
+  # be part of the private key, so it must not reach a log.
+  parsed <- tryCatch(jsonlite::fromJSON(gac), error = function(e) NULL)  # nolint: silent_error_handler_linter.
   if (is.null(parsed) || is.null(parsed$type)) {
     return(sprintf("GOOGLE_APPLICATION_CREDENTIALS '%s' is readable but is not valid service-account key JSON.", gac))
   }
-  sprintf(paste(
+  template <- paste(
     "the service-account key at '%s' was rejected by Google.",
     "Common causes: the key was revoked or deleted, the service account is disabled,",
     "or this host's clock has drifted - service-account auth is JWT-signed and clock-sensitive.",
-    sep = "\n"), gac)
+    sep = "\n"
+  )
+  sprintf(template, gac)
 }
 
 #' Fetch an Application Default Credentials token for Secret Manager
@@ -107,7 +117,10 @@ secretsR_token <- function() {
   if (!is.null(cached) && !secretsR_token_stale()) return(cached)
 
   if (!is.null(cached) && inherits(cached, "Token2.0")) {
-    refreshed <- tryCatch({ cached$refresh(); TRUE }, error = function(e) {
+    refreshed <- tryCatch({
+      cached$refresh()
+      TRUE
+    }, error = function(e) {
       # Never swallow this. A revoked key, clock skew or a network blip would
       # otherwise leave a STALE bearer in play, surfacing later as a 401
       # attributed to the wrong cause.
@@ -244,18 +257,32 @@ secret_get_gsm <- function(name, version = "latest") {
     httr2_http_401 = function(e) {
       secret_cache_set(".token", NULL)
       secret_cache_set(".token_minted_at", NULL)
-      stop(sprintf("GSM: authentication rejected for '%s'. The cached token has been discarded; the next call will re-authenticate.",
-                   name), call. = FALSE)
+      stop(sprintf(
+        paste0("GSM: authentication rejected for '%s'. The cached token has been discarded; ",
+               "the next call will re-authenticate."),
+        name
+      ), call. = FALSE)
     },
-    httr2_http_403 = function(e) stop(sprintf(
-      "GSM: access denied for '%s' in project '%s'. The calling principal needs roles/secretmanager.secretAccessor on this secret.",
-      name, project), call. = FALSE),
-    httr2_http_404 = function(e) stop(sprintf(
-      "GSM: secret '%s' (version %s) not found in project '%s'.",
-      name, version, project), call. = FALSE),
-    httr2_http_400 = function(e) stop(sprintf(
-      "GSM: bad request for '%s' version %s. If the newest version is disabled, 'latest' fails - pin an explicit version.",
-      name, version), call. = FALSE),
+    httr2_http_403 = function(e) {
+      stop(sprintf(
+        paste0("GSM: access denied for '%s' in project '%s'. ",
+               "The calling principal needs roles/secretmanager.secretAccessor on this secret."),
+        name, project
+      ), call. = FALSE)
+    },
+    httr2_http_404 = function(e) {
+      stop(sprintf(
+        "GSM: secret '%s' (version %s) not found in project '%s'.",
+        name, version, project
+      ), call. = FALSE)
+    },
+    httr2_http_400 = function(e) {
+      stop(sprintf(
+        paste0("GSM: bad request for '%s' version %s. ",
+               "If the newest version is disabled, 'latest' fails - pin an explicit version."),
+        name, version
+      ), call. = FALSE)
+    },
     # Listed last so the specific handlers above win - tryCatch takes the first
     # matching handler in argument order, and these are keyed on the parent
     # classes. A terminal `error =` handler would instead re-wrap the four
@@ -263,12 +290,20 @@ secret_get_gsm <- function(name, version = "latest") {
     # they raise is a plain simpleError. Without these, an exhausted 500 or a
     # dropped connection surfaces as "HTTP 500 Internal Server Error." naming
     # neither the secret nor the project - useless in a job resolving eight.
-    httr2_http = function(e) stop(sprintf(
-      "GSM: request for '%s' version %s failed after retries with HTTP %s in project '%s'. Check the Secret Manager service status.",
-      name, version, secretsR_http_status(e), project), call. = FALSE),
-    httr2_failure = function(e) stop(sprintf(
-      "GSM: could not reach Secret Manager for '%s' after retries (%s). Check network and DNS from this host.",
-      name, conditionMessage(e)), call. = FALSE)
+    httr2_http = function(e) {
+      stop(sprintf(
+        paste0("GSM: request for '%s' version %s failed after retries with HTTP %s in project '%s'. ",
+               "Check the Secret Manager service status."),
+        name, version, secretsR_http_status(e), project
+      ), call. = FALSE)
+    },
+    httr2_failure = function(e) {
+      stop(sprintf(
+        paste0("GSM: could not reach Secret Manager for '%s' after retries (%s). ",
+               "Check network and DNS from this host."),
+        name, conditionMessage(e)
+      ), call. = FALSE)
+    }
   )
 
   data <- body$payload$data
