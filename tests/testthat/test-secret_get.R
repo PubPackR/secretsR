@@ -6,14 +6,27 @@ test_that("dispatch follows SF_SECRET_BACKEND", {
                      expect_equal(secret_get("studyflix-test"), "from-env"))
 })
 
-test_that("a second call inside the process does not re-fetch", {
+test_that("a second gsm call inside the process does not re-fetch", {
   secret_cache_clear(); calls <- 0
-  local_mocked_bindings(secret_get_env = function(name) { calls <<- calls + 1; "v" },
+  local_mocked_bindings(secret_get_gsm = function(name, version) { calls <<- calls + 1; "v" },
                         secretsR_production_marker = function() "/nonexistent")
-  withr::with_envvar(c(SF_SECRET_BACKEND = "env"), {
+  withr::with_envvar(c(SF_SECRET_BACKEND = "gsm"), {
     secret_get("studyflix-test"); secret_get("studyflix-test")
   })
   expect_equal(calls, 1)
+})
+
+test_that("the env backend is not cached, so a changed or unset variable is seen", {
+  secret_cache_clear()
+  local_mocked_bindings(secretsR_is_production = function() FALSE,
+                        secretsR_warn = function(msg) invisible(NULL))
+  withr::local_envvar(c(SF_SECRET_BACKEND = "env"))
+  withr::with_envvar(c(SF_SECRET_STUDYFLIX_TEST = "first"),
+                     expect_identical(secret_get("studyflix-test"), "first"))
+  withr::with_envvar(c(SF_SECRET_STUDYFLIX_TEST = "second"),
+                     expect_identical(secret_get("studyflix-test"), "second"))
+  withr::with_envvar(c(SF_SECRET_STUDYFLIX_TEST = NA),
+                     expect_error(secret_get("studyflix-test"), "SF_SECRET_STUDYFLIX_TEST"))
 })
 
 test_that("different versions are cached separately", {
@@ -137,6 +150,32 @@ test_that("a pinned version is refused on a backend that has none", {
   withr::with_envvar(c(SF_SECRET_BACKEND = "env"),
                      expect_error(secret_get("studyflix-test", version = "3"),
                                   "only Secret Manager has versions"))
+})
+
+test_that("a malformed version is refused before any backend is asked", {
+  secret_cache_clear(); calls <- 0L
+  local_mocked_bindings(secret_get_gsm = function(name, version) { calls <<- calls + 1L; "v" },
+                        secretsR_is_production = function() FALSE)
+  withr::local_envvar(c(SF_SECRET_BACKEND = "gsm"))
+  bad_versions <- list(NULL, NA, NA_character_, "", " 3", "03", "0", "-1", "3.5", "LATEST",
+                       TRUE, 0, -1, 3.5, Inf, c(1, 2), c("1", "2"))
+  for (bad in bad_versions) {
+    expect_error(secret_get("studyflix-test", version = bad), "'version' must be")
+  }
+  expect_identical(calls, 0L)
+})
+
+test_that("a version number reaches the backend as its string, from a string or a number", {
+  secret_cache_clear(); seen <- character()
+  local_mocked_bindings(secret_get_gsm = function(name, version) { seen <<- c(seen, version); "v" },
+                        secretsR_is_production = function() FALSE)
+  withr::local_envvar(c(SF_SECRET_BACKEND = "gsm"))
+  secret_get("studyflix-a", version = "3")
+  secret_get("studyflix-b", version = 3)
+  secret_get("studyflix-c", version = 3L)
+  secret_get("studyflix-d", version = 1e5)
+  secret_get("studyflix-e")
+  expect_identical(seen, c("3", "3", "3", "100000", "latest"))
 })
 
 test_that("latest is still accepted on every backend", {
