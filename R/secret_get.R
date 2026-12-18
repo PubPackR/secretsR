@@ -19,7 +19,8 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
   # env backend once served the wrong credential without an error (see the
   # version check below). Billomatics passes file_key on its non-gsm branch.
   if (!is.null(file_key)) {
-    stop("secret_get(): 'file_key' belonged to the file backend, which secretsR 0.3.0 removed. Resolve the secret from Secret Manager (SF_SECRET_BACKEND=gsm) and drop the argument.",
+    stop(paste0("secret_get(): 'file_key' belonged to the file backend, which secretsR 0.3.0 removed. ",
+                "Resolve the secret from Secret Manager (SF_SECRET_BACKEND=gsm) and drop the argument."),
          call. = FALSE)
   }
   if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
@@ -37,8 +38,11 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
   # the variable held and looked like it had worked - the
   # silent-wrong-credential class this package exists to prevent.
   if (backend != "gsm" && !identical(as.character(version), "latest")) {
-    stop(sprintf("secret_get(): backend '%s' cannot honour version '%s' - only Secret Manager has versions. Drop the version argument, or set SF_SECRET_BACKEND=gsm.",
-                 backend, version), call. = FALSE)
+    stop(sprintf(
+      paste0("secret_get(): backend '%s' cannot honour version '%s' - only Secret Manager has versions. ",
+             "Drop the version argument, or set SF_SECRET_BACKEND=gsm."),
+      backend, version
+    ), call. = FALSE)
   }
 
   # Everything that changes what a name resolves to belongs in the cache key,

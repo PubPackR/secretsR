@@ -41,7 +41,8 @@ secretsR_backend <- function() {
   backend <- Sys.getenv("SF_SECRET_BACKEND", unset = "")
   if (!nzchar(backend)) backend <- "gsm"
   if (identical(backend, "file")) {
-    stop("SF_SECRET_BACKEND=file: the file backend was removed in secretsR 0.3.0. Set SF_SECRET_BACKEND=gsm, or unset it.",
+    stop(paste0("SF_SECRET_BACKEND=file: the file backend was removed in secretsR 0.3.0. ",
+                "Set SF_SECRET_BACKEND=gsm, or unset it."),
          call. = FALSE)
   }
   valid <- c("gsm", "env")
@@ -143,7 +144,11 @@ secretsR_project_from_key <- function() {
   # ---- start ---- #
   gac <- Sys.getenv("GOOGLE_APPLICATION_CREDENTIALS", unset = "")
   if (!nzchar(gac) || !file.exists(gac)) return(NULL)
-  parsed <- tryCatch(jsonlite::fromJSON(gac), error = function(e) NULL)
+  # Silent on purpose (H21): a key that does not parse cannot authenticate either, and
+  # secretsR_token() then stops with secretsR_no_credentials_message(), which names the
+  # cause. jsonlite's own error quotes the bytes around the parse error, which in a key
+  # file can be part of the private key, so it must not reach a log.
+  parsed <- tryCatch(jsonlite::fromJSON(gac), error = function(e) NULL)  # nolint: silent_error_handler_linter.
   if (is.null(parsed) || is.null(parsed$project_id)) return(NULL)
   parsed$project_id
 }

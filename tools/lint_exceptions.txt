@@ -1,0 +1,6 @@
+# Exceptions to the lint job of .github/workflows/R-CMD-check.yaml (tools/lint_package.R):
+# one line per rule, "<rule> <count>" (lintr 3.4.0). A count above its line fails a pull
+# request, and so does one below it until the line is lowered, so the list only shrinks.
+# secretsR starts with no line: the pull request that added the job fixed every hit. A new
+# violation is fixed, or marked on its own line with "# nolint: <linter>." and a reason.
+# Asana: https://app.asana.com/0/0/1221588964415049/f
