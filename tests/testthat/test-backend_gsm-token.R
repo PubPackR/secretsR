@@ -184,6 +184,25 @@ test_that("a refresh that errors re-authenticates", {
   expect_length(grep("token refresh failed .*connection reset", warned), 1)
 })
 
+test_that("a refresh that leaves no access token re-authenticates", {
+  # No warning and no error, but no access token either. httr's own refresh
+  # cannot end like this; the check is there for token types not yet seen.
+  # Without it, such a token would sit in the cache as fresh for 50 minutes.
+  local_stale_adc_token()
+  local_mocked_bindings(
+    refresh_oauth2.0 = function(endpoint, app, credentials, ...) {
+      list(refresh_token = credentials$refresh_token)
+    },
+    .package = "httr"
+  )
+  fetches <- 0L
+  local_mocked_bindings(
+    gargle_token_fetch = function(scopes, ...) { fetches <<- fetches + 1L; fake_token() }
+  )
+  expect_identical(secretsR_access_token(secretsR_token()), "fake-token")
+  expect_identical(fetches, 1L)
+})
+
 test_that("the refresh has the token fetch's timeout and runs with httr verbose off", {
   local_stale_adc_token()
   old <- httr::set_config(httr::verbose(data_in = TRUE))
