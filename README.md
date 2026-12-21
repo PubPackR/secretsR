@@ -22,6 +22,12 @@ Chosen per process by `SF_SECRET_BACKEND`. **Never set it machine-wide.**
 
 Unset means `gsm`. There are no `.env` files anywhere in this design.
 
+`env` maps a name by upper-casing it and turning hyphens into underscores, so
+`studyflix-x`, `studyflix_x` and `STUDYFLIX-X` all read `SF_SECRET_STUDYFLIX_X`.
+The name `backend` is refused, because it would read the switch
+`SF_SECRET_BACKEND` itself. `env` reads the variable on every call and caches
+nothing, so a test that changes or unsets it sees the change.
+
 ## Environment variables
 
 | Variable | Default | Meaning |
@@ -76,10 +82,14 @@ response, pin:
 secret_get("studyflix-postgresql-connection", version = "3")
 ```
 
+`version` is `"latest"` or a version number, as `"3"` or `3`. Anything else
+stops before any request is made.
+
 ## Rotation in a long-running process
 
-`secret_get()` memoises per process. A Shiny app or scheduled job will therefore
-keep serving a cached value after a secret is rotated. Flush it:
+`secret_get()` memoises Secret Manager values per process. A Shiny app or
+scheduled job will therefore keep serving a cached value after a secret is
+rotated. Flush it:
 
 ```r
 secret_cache_clear()

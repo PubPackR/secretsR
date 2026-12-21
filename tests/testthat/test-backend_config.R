@@ -16,7 +16,13 @@ test_that("an unknown backend is rejected loudly", {
 })
 
 test_that("an empty backend variable falls back to the default", {
-  withr::with_envvar(c(SF_SECRET_BACKEND = ""), expect_equal(secretsR_backend(), "gsm"))
+  # On Windows, setting a variable to "" unsets it, so this test would take the
+  # unset path there. The first expectation proves the variable is set and empty.
+  skip_on_os("windows")
+  withr::with_envvar(c(SF_SECRET_BACKEND = ""), {
+    expect_identical(Sys.getenv("SF_SECRET_BACKEND", unset = NA), "")
+    expect_equal(secretsR_backend(), "gsm")
+  })
 })
 
 test_that("project defaults, and honours an explicit value", {
@@ -25,7 +31,12 @@ test_that("project defaults, and honours an explicit value", {
 })
 
 test_that("an empty project variable falls back to the default", {
-  withr::with_envvar(c(SF_GSM_PROJECT = ""), expect_equal(secretsR_project(), "studyflix-secrets"))
+  # Skipped on Windows for the same reason as the empty backend variable above.
+  skip_on_os("windows")
+  withr::with_envvar(c(SF_GSM_PROJECT = ""), {
+    expect_identical(Sys.getenv("SF_GSM_PROJECT", unset = NA), "")
+    expect_equal(secretsR_project(), "studyflix-secrets")
+  })
 })
 
 test_that("secret_backend() reports the resolved backend", {

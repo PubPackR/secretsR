@@ -1,6 +1,6 @@
 Package: secretsR
 Title: Credential Resolution for Studyflix R Applications
-Version: 0.3.0
+Version: 0.3.1
 Authors@R:
     person("Esta", "Kempf", , "esta.kempf@studyflix.de", role = c("aut", "cre"))
 Description: Resolves Studyflix credentials from Google Secret Manager, or from

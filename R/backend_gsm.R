@@ -107,6 +107,32 @@ secretsR_no_credentials_message <- function() {
   sprintf(template, gac)
 }
 
+#' The httr settings every token request runs under
+#'
+#' Applied to the first token fetch and to every refresh, because both POST to
+#' Google's token endpoint.
+#'
+#' timeout: gargle/httr use curl's default 300s connect timeout. In a container
+#' whose egress is DROPped rather than REJECTed, an unbounded token request hangs
+#' for minutes - the same hang-instead-of-crash failure the pruned credential
+#' chain exists to prevent, one layer down. A refresh is no exception: it happens
+#' in exactly the long-running processes (Shiny, jobs over 50 minutes) where a
+#' hang stalls everything else.
+#'
+#' verbose = FALSE: httr::with_config() ADDS to the session's global config
+#' rather than replacing it, so an httr::set_config(httr::verbose()) left over
+#' from debugging another API would print the token request - the signed JWT
+#' assertion on a server, the ADC refresh token and client secret on a laptop,
+#' and the returned access token. This is the httr twin of the httr2 verbosity
+#' pinned in gsm_perform().
+#'
+#' @return An httr request config.
+#' @noRd
+secretsR_httr_config <- function() {
+  # ---- start ---- #
+  c(httr::timeout(15), httr::config(verbose = FALSE))
+}
+
 #' Fetch an Application Default Credentials token for Secret Manager
 #'
 #' @return A gargle token.
@@ -116,18 +142,28 @@ secretsR_token <- function() {
   cached <- secret_cache_get(".token")
   if (!is.null(cached) && !secretsR_token_stale()) return(cached)
 
+  # At "debug" gargle logs the message of every error its credential functions
+  # raise. For a damaged key file that is jsonlite's parse error, which quotes the
+  # bytes around the fault - part of the private key. The same leak the silent
+  # handlers in secretsR_no_credentials_message() exist to prevent. Scoped to this
+  # call, like the credential chain below.
+  gargle::local_gargle_verbosity("info")
+
   if (!is.null(cached) && inherits(cached, "Token2.0")) {
-    refreshed <- tryCatch({
-      cached$refresh()
-      TRUE
-    }, error = function(e) {
-      # Never swallow this. A revoked key, clock skew or a network blip would
-      # otherwise leave a STALE bearer in play, surfacing later as a 401
-      # attributed to the wrong cause.
+    # Never swallow a failed refresh. A revoked key, clock skew or a network blip
+    # would otherwise leave a STALE bearer in play, surfacing later as a 401
+    # attributed to the wrong cause. A warning counts as a failure too: when
+    # Google rejects an authorized_user refresh (invalid_grant), httr only warns,
+    # returns without an error and leaves the old access token in place.
+    refresh_failed <- function(cond) {
       secretsR_warn(sprintf("token refresh failed (%s); re-authenticating",
-                            conditionMessage(e)))
+                            conditionMessage(cond)))
       FALSE
-    })
+    }
+    refreshed <- tryCatch({
+      httr::with_config(secretsR_httr_config(), cached$refresh())
+      !is.null(secretsR_bearer(cached))
+    }, warning = refresh_failed, error = refresh_failed)
     if (refreshed) {
       secret_cache_set(".token_minted_at", Sys.time())
       return(cached)
@@ -139,39 +175,60 @@ secretsR_token <- function() {
   # behaviour for bigrquery/googlesheets4 running in the same process.
   gargle::local_cred_funs(funs = secretsR_cred_funs(), action = "replace")
 
-  # gargle/httr use curl's default 300s connect timeout. In a container whose
-  # egress is DROPped rather than REJECTed, an unbounded token fetch hangs for
-  # minutes - the same hang-instead-of-crash failure the pruned credential chain
-  # exists to prevent, one layer down.
   token <- httr::with_config(
-    httr::timeout(15),
+    secretsR_httr_config(),
     gargle_token_fetch(scopes = SECRETSR_SCOPE)
   )
   if (is.null(token)) stop(secretsR_no_credentials_message(), call. = FALSE)
+  # Checked before caching. An authorized_user ADC whose login was revoked or has
+  # expired comes back from token_fetch() as a token WITHOUT an access token (gargle
+  # passes the refresh warning through rather than returning NULL). Cached, it
+  # would fail every lookup for 50 minutes, even after the user logs in again.
+  if (is.null(secretsR_bearer(token))) {
+    stop(paste0("the Application Default Credentials yielded no access token, typically because ",
+                "the gcloud login has expired or was revoked. ",
+                "On a laptop run: gcloud auth application-default login"),
+         call. = FALSE)
+  }
 
   secret_cache_set(".token", token)
   secret_cache_set(".token_minted_at", Sys.time())
   token
 }
 
-#' Extract the bearer string from a gargle token
+#' The bearer string of a gargle token, or NULL if it has none
 #'
 #' Separate because gargle's credential classes nest differently. Verified
-#' 2026-08-18 against both an authorized_user ADC (Gargle2.0) and a
-#' service-account key (TokenServiceAccount): both populate
-#' credentials$access_token, so the first branch is the one that applies in
-#' practice. The second is a defensive fallback for types not yet encountered.
+#' 2026-08-18 against both an authorized_user ADC and a service-account key
+#' (TokenServiceAccount): both populate credentials$access_token, so the first
+#' branch is the one that applies in practice. The second is a defensive fallback
+#' for types not yet encountered. (gargle 1.6.1 builds the authorized_user ADC as
+#' an httr::Token2.0, not a gargle Gargle2.0.)
+#'
+#' @param tok A gargle token.
+#' @return The access token as a non-empty character scalar, or NULL.
+#' @noRd
+secretsR_bearer <- function(tok) {
+  # ---- start ---- #
+  candidates <- list(tok$credentials$access_token, tok$auth_token$credentials$access_token)
+  for (x in candidates) {
+    if (is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)) return(x)
+  }
+  NULL
+}
+
+#' Extract the bearer string from a gargle token
 #'
 #' @param tok A gargle token.
 #' @return The access token as a character scalar.
 #' @noRd
 secretsR_access_token <- function(tok) {
   # ---- start ---- #
-  if (!is.null(tok$credentials$access_token)) return(tok$credentials$access_token)
-  if (!is.null(tok$auth_token$credentials$access_token)) {
-    return(tok$auth_token$credentials$access_token)
+  bearer <- secretsR_bearer(tok)
+  if (is.null(bearer)) {
+    stop("could not extract an access token from the gargle credential", call. = FALSE)
   }
-  stop("could not extract an access token from the gargle credential", call. = FALSE)
+  bearer
 }
 
 #' Seam around the HTTP round trip so tests can mock it

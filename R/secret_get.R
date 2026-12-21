@@ -4,9 +4,10 @@
 #' SF_SECRET_BACKEND environment variable (spec 5.1, 5.2).
 #'
 #' @param name Secret name, e.g. "studyflix-billomat-api-key".
-#' @param version Version to read. Defaults to "latest". Pin an explicit version
-#'   for incident response - a disabled newest version makes "latest" fail
-#'   rather than fall back (spec 5.13).
+#' @param version Version to read: "latest" (the default) or a version number,
+#'   as a string such as "3" or as a whole number. Pin an explicit version for
+#'   incident response - a disabled newest version makes "latest" fail rather
+#'   than fall back (spec 5.13).
 #' @param file_key Removed with the file backend in 0.3.0. It stays in the
 #'   signature for this release only, so that a caller still passing it stops
 #'   with a message naming the removal rather than with "unused argument". Any
@@ -30,6 +31,7 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
     stop(sprintf("secret_get(): '%s' is not a valid secret name (letters, digits, hyphen, underscore only)",
                  name), call. = FALSE)
   }
+  version <- secretsR_version(version)
   backend <- secretsR_backend()
   secretsR_assert_production_backend(backend)
 
@@ -37,7 +39,7 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
   # ignore it, so an incident-response call that pinned version 3 got whatever
   # the variable held and looked like it had worked - the
   # silent-wrong-credential class this package exists to prevent.
-  if (backend != "gsm" && !identical(as.character(version), "latest")) {
+  if (backend != "gsm" && !identical(version, "latest")) {
     stop(sprintf(
       paste0("secret_get(): backend '%s' cannot honour version '%s' - only Secret Manager has versions. ",
              "Drop the version argument, or set SF_SECRET_BACKEND=gsm."),
@@ -51,9 +53,16 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
   # previous one's value. The working directory is deliberately absent: it
   # changes nothing for gsm or env, and including it would turn a directory
   # change into a needless API call.
+  #
+  # Only gsm is cached. The cache exists to save network calls (spec 5.10), and
+  # reading an environment variable costs none. Cached, the env backend would
+  # keep serving a value after the variable changed or was unset, so a test that
+  # sets a new value, or unsets it to check the error, would get the old one.
   cache_key <- paste(backend, secretsR_project(), name, version, sep = "|")
-  cached <- secret_cache_get(cache_key)
-  if (!is.null(cached)) return(cached)
+  if (backend == "gsm") {
+    cached <- secret_cache_get(cache_key)
+    if (!is.null(cached)) return(cached)
+  }
 
   value <- switch(
     backend,
@@ -62,8 +71,33 @@ secret_get <- function(name, version = "latest", file_key = NULL) {
   )
 
   value <- secretsR_validate(value, name, backend)
-  secret_cache_set(cache_key, value)
+  if (backend == "gsm") secret_cache_set(cache_key, value)
   value
+}
+
+#' Check and normalise the version argument
+#'
+#' Without this, a version such as NA, "", TRUE or 3.5 went into the request URL
+#' and came back from Secret Manager as a misleading "pin an explicit version",
+#' and c(1, 2) or NULL stopped inside another package with a message that did
+#' not name the argument. A whole number becomes its string, so 3 and "3" share
+#' one cache entry and 1e5 does not reach the URL as "1e+05".
+#'
+#' @param version What the caller passed as version.
+#' @return "latest" or the version number as a character scalar.
+#' @noRd
+secretsR_version <- function(version) {
+  # ---- start ---- #
+  if (length(version) == 1L && !is.na(version)) {
+    if (is.character(version) && (identical(version, "latest") || grepl("^[1-9][0-9]*$", version))) {
+      return(version)
+    }
+    if (is.numeric(version) && is.finite(version) && version >= 1 && version == round(version)) {
+      return(format(version, scientific = FALSE, trim = TRUE))
+    }
+  }
+  stop("secret_get(): 'version' must be \"latest\" or a positive whole number such as \"3\"",
+       call. = FALSE)
 }
 
 #' Enforce the return contract for every backend
