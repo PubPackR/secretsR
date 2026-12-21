@@ -37,15 +37,19 @@ $R = "$env:LOCALAPPDATA\Programs\R\R-4.6.1\bin\Rscript.exe"
 & $R -e "options(buildtools.check=function(a) TRUE); devtools::check(args='--no-manual', error_on='warning')"
 ```
 
-Baseline: **149 expectations in 73 tests, 5 skipped, check 0 errors /
-0 warnings** (v0.3.1, 2026-12-18, Windows). Three of the five skips are
-Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.0
-measured 103 expectations in 61 tests, 2 skipped (2026-11-06); v0.2.0 measured
-125 in 79, the difference being the file backend's tests. The check's notes on
-Windows are environmental: CRAN incoming ("New submission") and no pandoc for
-README.md, and in a git worktree the hidden `.git` file.
+Baseline: **165 expectations in 80 tests, 5 skipped, check 0 errors /
+0 warnings** (v0.3.2, 2026-12-21, Windows). Three of the five skips are
+Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.1
+measured 149 expectations in 73 tests (2026-12-18); v0.3.0 measured 103 in 61,
+2 skipped (2026-11-06); v0.2.0 measured 125 in 79, the difference being the file
+backend's tests. The check's notes on Windows are environmental: CRAN incoming
+("New submission") and no pandoc for README.md, and in a git worktree the hidden
+`.git` file.
 Integration tests run only with `SECRETSR_INTEGRATION=1` and need GCP access to
-`studyflix-secrets`; that run was 111 at v0.1 and has not been re-measured since.
+`studyflix-secrets`. Run them alone, `devtools::test(filter = "integration-gsm")`
+under `SF_SECRET_BACKEND=gsm`, so no unit test reaches Secret Manager with a real
+login. Measured on v0.3.2 (2026-12-21, Windows laptop, gcloud ADC): 2 tests,
+3 expectations, 0 failures, as on v0.3.1 the same day.
 
 **Keep this number current.** It was left at 66 through two commits that added 51
 tests, and a review then cited the stale figure to call a correct expectation
@@ -69,12 +73,23 @@ fail.** Each time the tests were green and the constraint was violated:
 confirm the tests fail.** Reading is not sufficient — all three survived careful
 review and died in seconds under mutation.
 
-Known-good mutations, with expected results (failed expectations):
+Known-good mutations, with expected results, all in
+`test-backend_gsm-token.R`. A test that expects one error message and gets
+another *errors* rather than fails (testthat 3e re-raises it), so the network
+tests show up as failing tests with 0 failed expectations:
 
-| Mutation | Expected |
-|---|---|
-| `local_cred_funs(...)` → `cred_funs_set(...)` | 4 failures in `test-backend_gsm-token.R` |
-| delete the `local_cred_funs` line | 2 failures |
+| Mutation | Failed expectations | Failing tests |
+|---|---|---|
+| `local_cred_funs(...)` → `cred_funs_set(...)` | 4 | 2 |
+| delete the `local_cred_funs` line | 2 | 6 |
+| `secretsR_record_network_failure()` returns `fun` unwrapped | 0 | 5 |
+| the calling handler records nothing | 0 | 5 |
+| `secretsR_token()` stops without `failures$network` | 0 | 5 |
+| one `failures` environment shared across fetches | 0 | 4 |
+| the kind taken from `conditionMessage(cond)` | 2 | 3 |
+| the handler on `error` instead of `curl_error` | 0 | 2 |
+
+Measured 2026-12-21 on v0.3.2, each in a fresh process on a copy of the package.
 
 **Run each mutation in a fresh R process.** The `cred_funs_set` mutation leaks
 the pruned registry into its process, and the next mutation run in the same
@@ -96,6 +111,16 @@ process then shows 0 failures instead of 2 (seen 2026-12-18).
   authorized_user refresh, httr only warns and keeps the old access token, so
   the refresh handler treats a warning as a failure. A token without an access
   token is never cached. All four were found by the 2026-12-18 review (0.3.1).
+- **A network failure during the token fetch is named as one** (0.3.2).
+  `gargle::token_fetch()` turns every error of a credential function into `NULL`,
+  so each registered function is wrapped by `secretsR_record_network_failure()`:
+  a calling handler records the kind of a `curl_error` from its **class**, never
+  its message (for a damaged key file that can quote the private key), and lets
+  the error continue. The record is new for every fetch, and an error a credential
+  function catches itself (`is_gce()` off GCE) never reaches it. The wrappers keep
+  gargle's names, so the registry tests are unchanged. The two end-to-end tests
+  run the real gargle, httr and curl against a proxy on a closed local port, with
+  fake credentials.
 - **No path returns `NA`, `NULL` or `""`.** Enforced centrally in
   `secretsR_validate()`. The defect this guards is real: a `"google sheets"` typo,
   or version skew between the installed and expected Billomatics, makes
@@ -161,13 +186,16 @@ Two independent reviews found more than has been fixed.
   first asserts that the variable is set and empty, so on the Linux CI runner
   they cannot pass by taking the unset path either.
 
-**Open from the 2026-12-18 review** (0.3.1 fixed the rest):
+**From the 2026-12-18 review** — 0.3.1 fixed all but one, 0.3.2 the last:
 
-- **A network failure during the token fetch is reported as a rejected key or a
-  missing login.** `gargle::token_fetch()` turns every error into `NULL`, so
-  `secretsR_no_credentials_message()` can only guess from the disk. The fix wraps
-  the registered credential functions, the area of the three guards above that
-  could not fail. Ticket: https://app.asana.com/0/0/1221656190033209/f
+- ~~A network failure during the token fetch is reported as a rejected key or a
+  missing login.~~ Closed in 0.3.2, see the invariant above. Ticket:
+  https://app.asana.com/0/0/1221656190033209/f
+- Found while fixing it, not fixed: a laptop ADC (`type: authorized_user`)
+  passed through `GOOGLE_APPLICATION_CREDENTIALS` is reported as "the
+  service-account key ... was rejected by Google" when its fetch fails for a
+  reason other than the network: `secretsR_no_credentials_message()` uses the
+  service-account wording for any file with a `type` field.
 
 **Design items deferred:**
 
