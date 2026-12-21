@@ -266,21 +266,16 @@ test_that("a credential function that fails for another reason keeps the disk-ba
   expect_no_match(conditionMessage(err), "network")
 })
 
-test_that("a network error a credential function catches itself is not recorded", {
-  # credentials_gce() off GCE: is_gce() probes the metadata server inside try(),
-  # so on every host that is not GCE a curl error is raised and caught there.
-  # Recorded, it would turn every other failure into a network message.
+test_that("a network failure in credentials_gce is named too", {
+  # A GCE host whose metadata server answers is_gce()'s probe and then fails the
+  # token request. Both registered functions are wrapped, and this pins the second.
   local_isolated_gargle()
   local_mocked_bindings(
     credentials_app_default = function(scopes = NULL, ...) NULL,
-    credentials_gce = function(scopes = NULL, ...) {
-      try(stop(curl_failure("operation_timedout")), silent = TRUE)
-      NULL
-    },
+    credentials_gce = function(scopes = NULL, ...) stop(curl_failure("operation_timedout")),
     .package = "gargle"
   )
-  err <- expect_error(secretsR_token(), "application-default login")
-  expect_no_match(conditionMessage(err), "network")
+  expect_error(secretsR_token(), "network error: operation_timedout", fixed = TRUE)
 })
 
 test_that("a network failure is not carried into the next token fetch", {

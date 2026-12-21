@@ -55,8 +55,9 @@ secretsR_cred_funs <- function(failures = new.env(parent = emptyenv())) {
 #' otherwise be explained from the disk alone: as a rejected key or a missing login.
 #' A calling handler sees the error before token_fetch() catches it, records its
 #' kind, and lets it continue; what the function returns or raises is unchanged.
-#' An error caught inside the function (is_gce() probing the metadata server) never
-#' reaches it.
+#' An error caught inside the function (is_gce() probing the metadata server off
+#' GCE) never reaches it: R finds the inner exiting handler first. That is R's
+#' guarantee, not this code's, so no test asserts it; one that tried could not fail.
 #'
 #' Only the condition's class is recorded, never its message: for a damaged key
 #' file an error message can quote bytes of the private key. httr raises curl's
@@ -132,10 +133,9 @@ secretsR_no_credentials_message <- function(network_failure = NULL) {
   # ---- start ---- #
   if (!is.null(network_failure)) {
     return(paste(
-      sprintf(paste0("could not reach Google to fetch an access token (network error: %s), ",
-                     "so the credentials were never checked."), network_failure),
-      "This is not a key or login problem. Check this host's DNS, proxy settings and",
-      "outbound HTTPS to oauth2.googleapis.com, then retry.",
+      sprintf("could not reach Google to fetch an access token (network error: %s).", network_failure),
+      "This is a network problem, not a key or login problem: check this host's DNS,",
+      "proxy settings and outbound HTTPS to oauth2.googleapis.com, then retry.",
       sep = "\n"
     ))
   }

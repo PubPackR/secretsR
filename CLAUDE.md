@@ -37,7 +37,7 @@ $R = "$env:LOCALAPPDATA\Programs\R\R-4.6.1\bin\Rscript.exe"
 & $R -e "options(buildtools.check=function(a) TRUE); devtools::check(args='--no-manual', error_on='warning')"
 ```
 
-Baseline: **165 expectations in 80 tests, 5 skipped, check 0 errors /
+Baseline: **164 expectations in 80 tests, 5 skipped, check 0 errors /
 0 warnings** (v0.3.2, 2026-12-21, Windows). Three of the five skips are
 Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.1
 measured 149 expectations in 73 tests (2026-12-18); v0.3.0 measured 103 in 61,
@@ -81,12 +81,13 @@ tests show up as failing tests with 0 failed expectations:
 | Mutation | Failed expectations | Failing tests |
 |---|---|---|
 | `local_cred_funs(...)` → `cred_funs_set(...)` | 4 | 2 |
-| delete the `local_cred_funs` line | 2 | 6 |
-| `secretsR_record_network_failure()` returns `fun` unwrapped | 0 | 5 |
-| the calling handler records nothing | 0 | 5 |
-| `secretsR_token()` stops without `failures$network` | 0 | 5 |
+| delete the `local_cred_funs` line | 2 | 7 |
+| `secretsR_record_network_failure()` returns `fun` unwrapped | 0 | 6 |
+| the calling handler records nothing | 0 | 6 |
+| `secretsR_token()` stops without `failures$network` | 0 | 6 |
 | one `failures` environment shared across fetches | 0 | 4 |
-| the kind taken from `conditionMessage(cond)` | 2 | 3 |
+| the kind taken from `conditionMessage(cond)` | 2 | 4 |
+| `credentials_gce` left unwrapped | 0 | 1 |
 | the handler on `error` instead of `curl_error` | 0 | 2 |
 
 Measured 2026-12-21 on v0.3.2, each in a fresh process on a copy of the package.
@@ -117,10 +118,12 @@ process then shows 0 failures instead of 2 (seen 2026-12-18).
   a calling handler records the kind of a `curl_error` from its **class**, never
   its message (for a damaged key file that can quote the private key), and lets
   the error continue. The record is new for every fetch, and an error a credential
-  function catches itself (`is_gce()` off GCE) never reaches it. The wrappers keep
-  gargle's names, so the registry tests are unchanged. The two end-to-end tests
-  run the real gargle, httr and curl against a proxy on a closed local port, with
-  fake credentials.
+  function catches itself (`is_gce()` off GCE) never reaches it. That last part is
+  R's guarantee (the inner exiting handler is found first), so no test asserts it:
+  the PR's first version had one, and the review showed it could not fail. The
+  wrappers keep gargle's names, so the registry tests are unchanged. The two
+  end-to-end tests run the real gargle, httr and curl against a proxy on a closed
+  local port, with fake credentials.
 - **No path returns `NA`, `NULL` or `""`.** Enforced centrally in
   `secretsR_validate()`. The defect this guards is real: a `"google sheets"` typo,
   or version skew between the installed and expected Billomatics, makes
