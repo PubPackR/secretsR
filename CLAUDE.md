@@ -153,7 +153,8 @@ process then shows 0 failures instead of 2 (seen 2026-12-18).
   `gsm` is cached: `env` reads its variable on every call, so a changed or unset
   variable is seen.
 - **`secret_get()` is the primary export.** Two others: `secret_cache_clear()`,
-  so a long-running process can pick up a rotated secret, and `secret_backend()`
+  so a laptop R session can pick up a rotated secret without restarting R (a
+  Shiny app restarts instead, see the TTL item below), and `secret_backend()`
   (v0.2.0), so a consumer can branch on the backend without reaching into `:::`
   or re-implementing the resolution rules. `secret_backend()` is a *report*, not
   a permission — `secret_get()` still enforces the production guard, so knowing
@@ -204,10 +205,16 @@ Two independent reviews found more than has been fixed.
 
 **Design items deferred:**
 
-- **No TTL on cached secret values.** A Shiny process serves a rotated secret
+- ~~**No TTL on cached secret values.** A Shiny process serves a rotated secret
   indefinitely, and the failure then surfaces at the DB/API connect, far from the
   cause. `secret_cache_clear()` exists but nothing calls it and no Shiny recipe
-  ships.
+  ships.~~ Decided 2026-12-22, closed without code: no expiry. The Shiny
+  container is restarted after every rotation, as the rotation runbook says
+  (`Shiny-0-studyflix-infrastructure/docs/credential-rotation.md`, "Shiny
+  dashboards — NOT automatic"), and the README sends a Shiny app there. An
+  expiry was rejected: it would not rebuild a database pool opened with the old
+  value, and it adds a failure when Secret Manager is unreachable. Ticket:
+  https://app.asana.com/0/0/1221751498751259/f
 - ~~A plaintext value lives in the cache environment for the process lifetime, so
   `options(error = dump.frames)` in a FlowForce job would serialise it into
   `last.dump.rda`.~~ Wrong as stated, corrected in 0.3.3 (README, "Secrets in an

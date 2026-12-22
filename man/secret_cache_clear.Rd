@@ -10,7 +10,9 @@ secret_cache_clear()
 NULL, invisibly.
 }
 \description{
-Exported so a long-running process (a Shiny app, a scheduled job) can pick up
-a rotated secret without a restart - otherwise spec 5.13's rotation story
-cannot reach anything already running.
+The next \code{secret_get()} call in this process reads Secret Manager again, so a
+laptop R session can pick up a rotated secret without restarting R. A
+connection opened before keeps the old credential. It is no fix for a Shiny
+app: restart the Shiny container instead (README, "Rotation in a long-running
+process").
 }
