@@ -87,13 +87,23 @@ stops before any request is made.
 
 ## Rotation in a long-running process
 
-`secret_get()` memoises Secret Manager values per process. A Shiny app or
-scheduled job will therefore keep serving a cached value after a secret is
-rotated. Flush it:
+`secret_get()` memoises Secret Manager values for the life of the R process. A
+scheduled job is a new process on every run and picks up a rotated secret by
+itself. A process that lives across a rotation keeps the old value:
 
-```r
-secret_cache_clear()
-```
+- **A Shiny app.** Restart the Shiny container after every rotation, as the
+  rotation runbook says (`Shiny-0-studyflix-infrastructure/docs/credential-rotation.md`,
+  "Shiny dashboards — NOT automatic"). Calling `secret_cache_clear()` inside
+  the app is no substitute: a database pool or client the app opened with the
+  old value keeps it.
+- **A laptop R session.** Restart R, or empty the cache:
+
+  ```r
+  secret_cache_clear()
+  ```
+
+  The next `secret_get()` reads Secret Manager again. A connection opened before
+  keeps the old credential.
 
 ## Secrets in an R dump
 
