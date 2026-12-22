@@ -37,10 +37,11 @@ $R = "$env:LOCALAPPDATA\Programs\R\R-4.6.1\bin\Rscript.exe"
 & $R -e "options(buildtools.check=function(a) TRUE); devtools::check(args='--no-manual', error_on='warning')"
 ```
 
-Baseline: **164 expectations in 80 tests, 5 skipped, check 0 errors /
-0 warnings** (v0.3.2, 2026-12-21, Windows). Three of the five skips are
-Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.1
-measured 149 expectations in 73 tests (2026-12-18); v0.3.0 measured 103 in 61,
+Baseline: **171 expectations in 82 tests, 5 skipped, check 0 errors /
+0 warnings** (v0.3.3, 2026-12-22, Windows). Three of the five skips are
+Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.2
+measured 164 expectations in 80 tests (2026-12-21); v0.3.1 measured 149 in 73
+(2026-12-18); v0.3.0 measured 103 in 61,
 2 skipped (2026-11-06); v0.2.0 measured 125 in 79, the difference being the file
 backend's tests. The check's notes on Windows are environmental: CRAN incoming
 ("New submission") and no pandoc for README.md, and in a git worktree the hidden
@@ -194,11 +195,12 @@ Two independent reviews found more than has been fixed.
 - ~~A network failure during the token fetch is reported as a rejected key or a
   missing login.~~ Closed in 0.3.2, see the invariant above. Ticket:
   https://app.asana.com/0/0/1221656190033209/f
-- Found while fixing it, not fixed: a laptop ADC (`type: authorized_user`)
-  passed through `GOOGLE_APPLICATION_CREDENTIALS` is reported as "the
-  service-account key ... was rejected by Google" when its fetch fails for a
-  reason other than the network: `secretsR_no_credentials_message()` uses the
-  service-account wording for any file with a `type` field.
+- ~~Found while fixing it: a laptop ADC (`type: authorized_user`) passed through
+  `GOOGLE_APPLICATION_CREDENTIALS` is reported as "the service-account key ...
+  was rejected by Google" when its fetch fails for a reason other than the
+  network.~~ Closed in 0.3.3: `secretsR_no_credentials_message()` gives such a
+  file the login advice, and only a service-account key the key and clock
+  advice. Ticket: https://app.asana.com/0/0/1221748221748869/f
 
 **Design items deferred:**
 
@@ -206,9 +208,17 @@ Two independent reviews found more than has been fixed.
   indefinitely, and the failure then surfaces at the DB/API connect, far from the
   cause. `secret_cache_clear()` exists but nothing calls it and no Shiny recipe
   ships.
-- A plaintext value lives in the cache environment for the process lifetime, so
+- ~~A plaintext value lives in the cache environment for the process lifetime, so
   `options(error = dump.frames)` in a FlowForce job would serialise it into
-  `last.dump.rda`. Worth a README note.
+  `last.dump.rda`.~~ Wrong as stated, corrected in 0.3.3 (README, "Secrets in an
+  R dump"). Checked 2026-12-22 against `dump.frames()`'s source and with a probe
+  of fake values: the cache is never written, because the frames reach it only
+  through the namespace, which R serialises by name. What a dump does hold is
+  every secret in a stack frame's locals, and with `include.GlobalEnv = TRUE` the
+  global environment. It reaches disk with `to.file = TRUE`, or without it when
+  the workspace is saved, because the dump then sits in the global environment
+  as `last.dump` (review of #8, 2026-12-22). `Rscript` implies `--no-save`, so a
+  job writes neither.
 
 ## Server findings — kept out of this repository
 

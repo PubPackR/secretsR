@@ -65,6 +65,35 @@ test_that("no credentials produces an actionable crash", {
   expect_error(secretsR_token(), "application-default login")
 })
 
+test_that("a gcloud login in GOOGLE_APPLICATION_CREDENTIALS that yields no token gets the login advice", {
+  secret_cache_clear()
+  login <- withr::local_tempfile(fileext = ".json")
+  jsonlite::write_json(list(
+    type = "authorized_user", client_id = "fake-client-id",
+    client_secret = "fake-client-secret", refresh_token = "fake-refresh-token"
+  ), login, auto_unbox = TRUE)
+  withr::local_envvar(GOOGLE_APPLICATION_CREDENTIALS = login)
+  local_mocked_bindings(gargle_token_fetch = function(scopes, ...) NULL)
+  err <- expect_error(secretsR_token(), "gcloud auth application-default login", fixed = TRUE)
+  expect_match(conditionMessage(err), "the gcloud login in GOOGLE_APPLICATION_CREDENTIALS", fixed = TRUE)
+  expect_match(conditionMessage(err), "unset GOOGLE_APPLICATION_CREDENTIALS", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "service-account|rejected by Google|clock")
+})
+
+test_that("a service-account key that yields no token keeps the key and clock advice", {
+  secret_cache_clear()
+  key <- withr::local_tempfile(fileext = ".json")
+  jsonlite::write_json(list(
+    type = "service_account", project_id = "fake-project",
+    client_email = "fake@fake-project.iam.gserviceaccount.com"
+  ), key, auto_unbox = TRUE)
+  withr::local_envvar(GOOGLE_APPLICATION_CREDENTIALS = key)
+  local_mocked_bindings(gargle_token_fetch = function(scopes, ...) NULL)
+  err <- expect_error(secretsR_token(), "was rejected by Google", fixed = TRUE)
+  expect_match(conditionMessage(err), "clock has drifted", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "application-default login")
+})
+
 test_that("the access token is extracted from the gargle credential", {
   secret_cache_clear()
   expect_equal(secretsR_access_token(fake_token()), "fake-token")
