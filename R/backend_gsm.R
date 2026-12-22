@@ -32,14 +32,67 @@ gargle_token_fetch <- function(scopes, ...) {
 #' produces a function that always fails and is silently skipped. CI is deferred
 #' to Plan C3 using spec 5.11 option 2.
 #'
+#' Each function is wrapped by secretsR_record_network_failure(), so a network
+#' failure inside it is recorded in `failures` before token_fetch() turns it into
+#' NULL. The names stay gargle's.
+#'
+#' @param failures Environment the wrappers record a network failure into; a fresh
+#'   one per token fetch.
 #' @return Named list of gargle credential functions.
 #' @noRd
-secretsR_cred_funs <- function() {
+secretsR_cred_funs <- function(failures = new.env(parent = emptyenv())) {
   # ---- start ---- #
   list(
-    credentials_app_default = gargle::credentials_app_default,
-    credentials_gce         = gargle::credentials_gce
+    credentials_app_default = secretsR_record_network_failure(gargle::credentials_app_default, failures),
+    credentials_gce         = secretsR_record_network_failure(gargle::credentials_gce, failures)
   )
+}
+
+#' Wrap a credential function so a network failure inside it is recorded
+#'
+#' gargle::token_fetch() catches every error of a credential function and returns
+#' NULL, so a refused connection, a timeout or a name that does not resolve would
+#' otherwise be explained from the disk alone: as a rejected key or a missing login.
+#' A calling handler sees the error before token_fetch() catches it, records its
+#' kind, and lets it continue; what the function returns or raises is unchanged.
+#' An error caught inside the function (is_gce() probing the metadata server off
+#' GCE) never reaches it: R finds the inner exiting handler first. That is R's
+#' guarantee, not this code's, so no test asserts it; one that tried could not fail.
+#'
+#' Only the condition's class is recorded, never its message: for a damaged key
+#' file an error message can quote bytes of the private key. httr raises curl's
+#' errors as they are, classed curl_error_<code> under curl_error.
+#'
+#' @param fun A gargle credential function.
+#' @param failures Environment to record into: `network` holds the kind of the
+#'   first network failure.
+#' @return A credential function taking `scopes` and `...`, as token_fetch() calls it.
+#' @noRd
+secretsR_record_network_failure <- function(fun, failures) {
+  # ---- start ---- #
+  force(fun)
+  force(failures)
+  function(scopes = NULL, ...) {
+    withCallingHandlers(
+      fun(scopes, ...),
+      curl_error = function(cond) {
+        if (is.null(failures$network)) failures$network <- secretsR_network_failure_kind(cond)
+      }
+    )
+  }
+}
+
+#' The kind of a network failure, from its condition class
+#'
+#' @param cond A condition of class curl_error.
+#' @return curl's error code name without its prefix, as "couldnt_connect", or
+#'   "unknown" when the condition carries no specific code.
+#' @noRd
+secretsR_network_failure_kind <- function(cond) {
+  # ---- start ---- #
+  hit <- grep("^curl_error_.", class(cond), value = TRUE)
+  if (length(hit) == 0) return("unknown")
+  sub("^curl_error_", "", hit[1])
 }
 
 #' Is the cached token old enough to need refreshing?
@@ -68,10 +121,24 @@ secretsR_token_stale <- function() {
 #' server, and actively misleading when the real cause is a 0400 key the
 #' container uid cannot read.
 #'
+#' A network failure comes first: the disk cannot explain it, and every other
+#' message here sends the reader to the key or the login, which Google never got
+#' to check.
+#'
+#' @param network_failure The kind of network failure the credential functions
+#'   recorded (secretsR_record_network_failure()), or NULL if none did.
 #' @return A character message. Never contains key contents.
 #' @noRd
-secretsR_no_credentials_message <- function() {
+secretsR_no_credentials_message <- function(network_failure = NULL) {
   # ---- start ---- #
+  if (!is.null(network_failure)) {
+    return(paste(
+      sprintf("could not reach Google to fetch an access token (network error: %s).", network_failure),
+      "This is a network problem, not a key or login problem: check this host's DNS,",
+      "proxy settings and outbound HTTPS to oauth2.googleapis.com, then retry.",
+      sep = "\n"
+    ))
+  }
   gac <- Sys.getenv("GOOGLE_APPLICATION_CREDENTIALS", unset = "")
   if (!nzchar(gac)) {
     return(paste(
@@ -173,13 +240,16 @@ secretsR_token <- function() {
 
   # Scoped to this call only. A session-global cred_funs_set() would change
   # behaviour for bigrquery/googlesheets4 running in the same process.
-  gargle::local_cred_funs(funs = secretsR_cred_funs(), action = "replace")
+  # `failures` is new for every fetch, so a network failure of an earlier call
+  # cannot explain a later one.
+  failures <- new.env(parent = emptyenv())
+  gargle::local_cred_funs(funs = secretsR_cred_funs(failures), action = "replace")
 
   token <- httr::with_config(
     secretsR_httr_config(),
     gargle_token_fetch(scopes = SECRETSR_SCOPE)
   )
-  if (is.null(token)) stop(secretsR_no_credentials_message(), call. = FALSE)
+  if (is.null(token)) stop(secretsR_no_credentials_message(failures$network), call. = FALSE)
   # Checked before caching. An authorized_user ADC whose login was revoked or has
   # expired comes back from token_fetch() as a token WITHOUT an access token (gargle
   # passes the refresh warning through rather than returning NULL). Cached, it

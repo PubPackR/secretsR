@@ -219,3 +219,129 @@ test_that("the refresh has the token fetch's timeout and runs with httr verbose 
   expect_equal(seen$timeout_ms, 15000)
   expect_false(seen$verbose)
 })
+
+# ---- a network failure during the token fetch ----
+
+# These tests let the real gargle::token_fetch() run, so the error has to pass
+# through its tryCatch the way it does in production; mocking gargle_token_fetch()
+# would test only the wrapper. gargle's credential functions are replaced instead.
+# The OAuth cache is off and gcloud's folder is empty, so if the chain were ever
+# not pruned, credentials_user_oauth2() could not pick up a developer's own token.
+local_isolated_gargle <- function(env = parent.frame()) {
+  secret_cache_clear()
+  withr::local_options(gargle_oauth_cache = FALSE, .local_envir = env)
+  withr::local_envvar(c(GOOGLE_APPLICATION_CREDENTIALS = NA,
+                        CLOUDSDK_CONFIG = withr::local_tempdir(.local_envir = env)),
+                      .local_envir = env)
+}
+
+# A curl error as httr raises it. The message stands for the text of the
+# underlying error, which must never reach secretsR's own message.
+curl_failure <- function(code, message = "UNDERLYING-ERROR-TEXT") {
+  structure(class = c(paste0("curl_error_", code), "curl_error", "error", "condition"),
+            list(message = message, call = NULL))
+}
+
+test_that("a network failure in a credential function is named, without its text", {
+  local_isolated_gargle()
+  local_mocked_bindings(
+    credentials_app_default = function(scopes = NULL, ...) stop(curl_failure("couldnt_resolve_host")),
+    credentials_gce = function(scopes = NULL, ...) NULL,
+    .package = "gargle"
+  )
+  err <- expect_error(secretsR_token(), "could not reach Google")
+  expect_match(conditionMessage(err), "network error: couldnt_resolve_host", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "UNDERLYING-ERROR-TEXT", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "rejected by Google|application-default login")
+})
+
+test_that("a credential function that fails for another reason keeps the disk-based message", {
+  local_isolated_gargle()
+  local_mocked_bindings(
+    credentials_app_default = function(scopes = NULL, ...) stop("invalid_grant"),
+    credentials_gce = function(scopes = NULL, ...) NULL,
+    .package = "gargle"
+  )
+  err <- expect_error(secretsR_token(), "application-default login")
+  expect_no_match(conditionMessage(err), "network")
+})
+
+test_that("a network failure in credentials_gce is named too", {
+  # A GCE host whose metadata server answers is_gce()'s probe and then fails the
+  # token request. Both registered functions are wrapped, and this pins the second.
+  local_isolated_gargle()
+  local_mocked_bindings(
+    credentials_app_default = function(scopes = NULL, ...) NULL,
+    credentials_gce = function(scopes = NULL, ...) stop(curl_failure("operation_timedout")),
+    .package = "gargle"
+  )
+  expect_error(secretsR_token(), "network error: operation_timedout", fixed = TRUE)
+})
+
+test_that("a network failure is not carried into the next token fetch", {
+  local_isolated_gargle()
+  failure <- curl_failure("operation_timedout")
+  local_mocked_bindings(
+    credentials_app_default = function(scopes = NULL, ...) stop(failure),
+    credentials_gce = function(scopes = NULL, ...) NULL,
+    .package = "gargle"
+  )
+  expect_error(secretsR_token(), "network error: operation_timedout", fixed = TRUE)
+  failure <- simpleError("invalid_grant")
+  expect_error(secretsR_token(), "application-default login")
+})
+
+test_that("a refresh and a fetch that both fail on the network end in the network message", {
+  local_isolated_gargle()
+  local_stale_adc_token()
+  local_mocked_bindings(refresh_oauth2.0 = function(...) stop(curl_failure("couldnt_connect")),
+                        .package = "httr")
+  local_mocked_bindings(
+    credentials_app_default = function(scopes = NULL, ...) stop(curl_failure("couldnt_connect")),
+    credentials_gce = function(scopes = NULL, ...) NULL,
+    .package = "gargle"
+  )
+  local_mocked_bindings(secretsR_warn = function(msg) NULL)
+  expect_error(secretsR_token(), "network error: couldnt_connect", fixed = TRUE)
+  expect_null(secret_cache_get(".token"))
+})
+
+# ---- end to end: real gargle, httr and curl, fake credentials, no network ----
+
+# Every HTTPS request goes to a proxy on a closed local port, so nothing leaves the
+# machine. A request that bypassed the proxy would reach Google with fake
+# credentials and fail these tests, not pass them. credentials_gce() is replaced:
+# off GCE it probes the metadata server, which is slow and differs between hosts.
+local_unreachable_google <- function(env = parent.frame()) {
+  local_isolated_gargle(env)
+  withr::local_envvar(c(https_proxy = "http://127.0.0.1:9", HTTPS_PROXY = "http://127.0.0.1:9",
+                        no_proxy = NA, NO_PROXY = NA),
+                      .local_envir = env)
+  local_mocked_bindings(credentials_gce = function(scopes = NULL, ...) NULL,
+                        .package = "gargle", .env = env)
+}
+
+test_that("a server's service-account key whose token request cannot connect names the network", {
+  local_unreachable_google()
+  key <- withr::local_tempfile(fileext = ".json")
+  jsonlite::write_json(list(
+    type = "service_account", project_id = "fake-project", private_key_id = "fake",
+    private_key = openssl::write_pem(openssl::rsa_keygen(2048)),
+    client_email = "fake@fake-project.iam.gserviceaccount.com", client_id = "1",
+    token_uri = "https://oauth2.googleapis.com/token"
+  ), key, auto_unbox = TRUE)
+  withr::local_envvar(GOOGLE_APPLICATION_CREDENTIALS = key)
+  err <- expect_error(secretsR_token(), "could not reach Google")
+  expect_no_match(conditionMessage(err), "rejected by Google")
+})
+
+test_that("a laptop's gcloud login whose token request cannot connect names the network", {
+  local_unreachable_google()
+  jsonlite::write_json(list(
+    type = "authorized_user", client_id = "fake-client-id",
+    client_secret = "fake-client-secret", refresh_token = "fake-refresh-token"
+  ), file.path(Sys.getenv("CLOUDSDK_CONFIG"), "application_default_credentials.json"),
+  auto_unbox = TRUE)
+  err <- expect_error(secretsR_token(), "could not reach Google")
+  expect_no_match(conditionMessage(err), "application-default login")
+})
