@@ -213,10 +213,12 @@ Two independent reviews found more than has been fixed.
   `last.dump.rda`.~~ Wrong as stated, corrected in 0.3.3 (README, "Secrets in an
   R dump"). Checked 2026-12-22 against `dump.frames()`'s source and with a probe
   of fake values: the cache is never written, because the frames reach it only
-  through the namespace, which R serialises by name. What a dump file does hold
-  is every secret in a stack frame's locals, and with `include.GlobalEnv = TRUE`
-  the global environment. It reaches disk only with `to.file = TRUE`; `Rscript`
-  implies `--no-save`, so the default in-memory dump of a job never does.
+  through the namespace, which R serialises by name. What a dump does hold is
+  every secret in a stack frame's locals, and with `include.GlobalEnv = TRUE` the
+  global environment. It reaches disk with `to.file = TRUE`, or without it when
+  the workspace is saved, because the dump then sits in the global environment
+  as `last.dump` (review of #8, 2026-12-22). `Rscript` implies `--no-save`, so a
+  job writes neither.
 
 ## Server findings — kept out of this repository
 

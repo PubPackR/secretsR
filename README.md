@@ -99,17 +99,23 @@ secret_cache_clear()
 
 `dump.frames()` keeps a copy of every frame on the call stack for post-mortem
 debugging. Any secret a frame holds, such as the value of `secret_get()` in a
-local variable, is in that copy. It reaches disk only with
-`dump.frames(to.file = TRUE)`, which writes `last.dump.rda` (or the `dumpto`
-name) into the working directory. With `include.GlobalEnv = TRUE` the file also
-holds the global environment, where a job script usually keeps its keys.
-secretsR's own cache is not written: the frames reach it only through the
-package namespace, which R saves by name, not by content.
+local variable, is in that copy. It reaches disk in two ways:
 
-`options(error = dump.frames)` keeps the dump in memory, and `Rscript` never
-saves the workspace, so a scheduled job does not write one. Do not use
-`dump.frames(to.file = TRUE)` in code that reads secrets. A dump file that was
-written anyway holds secrets: treat it like a key file and delete it.
+- `dump.frames(to.file = TRUE)` writes `last.dump.rda` (or the `dumpto` name)
+  into the working directory. With `include.GlobalEnv = TRUE` the file also
+  holds the global environment, where a job script usually keeps its keys.
+- Without `to.file`, the dump is kept as `last.dump` in the global environment,
+  so saving the workspace writes it to `.RData`: `save.image()`,
+  `q(save = "yes")`, or answering yes when an interactive session closes.
+
+secretsR's own cache is not written either way: the frames reach it only
+through the package namespace, which R saves by name, not by content.
+
+`Rscript` never saves the workspace, so a scheduled job with
+`options(error = dump.frames)` writes neither. Do not use
+`dump.frames(to.file = TRUE)` in code that reads secrets, and do not save the
+workspace of an interactive session that read secrets. A dump or `.RData` file
+that was written anyway holds secrets: treat it like a key file and delete it.
 
 ## Development
 
