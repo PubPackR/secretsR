@@ -37,7 +37,7 @@ $R = "$env:LOCALAPPDATA\Programs\R\R-4.6.1\bin\Rscript.exe"
 & $R -e "options(buildtools.check=function(a) TRUE); devtools::check(args='--no-manual', error_on='warning')"
 ```
 
-Baseline: **170 expectations in 82 tests, 5 skipped, check 0 errors /
+Baseline: **171 expectations in 82 tests, 5 skipped, check 0 errors /
 0 warnings** (v0.3.3, 2026-12-22, Windows). Three of the five skips are
 Windows-only: the empty-string tests, which run on the Linux CI runner. v0.3.2
 measured 164 expectations in 80 tests (2026-12-21); v0.3.1 measured 149 in 73

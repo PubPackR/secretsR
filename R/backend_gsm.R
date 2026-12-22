@@ -176,7 +176,8 @@ secretsR_no_credentials_message <- function(network_failure = NULL) {
     return(paste(
       sprintf("the gcloud login in GOOGLE_APPLICATION_CREDENTIALS ('%s') gave no access token.", gac),
       "It has expired, was revoked, or the file is incomplete.",
-      "On a laptop run: gcloud auth application-default login",
+      "Run gcloud auth application-default login, then unset GOOGLE_APPLICATION_CREDENTIALS",
+      "or point it at the new login file: the variable is read before gcloud's default login.",
       sep = "\n"
     ))
   }

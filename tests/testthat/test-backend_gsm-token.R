@@ -76,6 +76,7 @@ test_that("a gcloud login in GOOGLE_APPLICATION_CREDENTIALS that yields no token
   local_mocked_bindings(gargle_token_fetch = function(scopes, ...) NULL)
   err <- expect_error(secretsR_token(), "gcloud auth application-default login", fixed = TRUE)
   expect_match(conditionMessage(err), "the gcloud login in GOOGLE_APPLICATION_CREDENTIALS", fixed = TRUE)
+  expect_match(conditionMessage(err), "unset GOOGLE_APPLICATION_CREDENTIALS", fixed = TRUE)
   expect_no_match(conditionMessage(err), "service-account|rejected by Google|clock")
 })
 
