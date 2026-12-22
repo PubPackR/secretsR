@@ -95,6 +95,22 @@ rotated. Flush it:
 secret_cache_clear()
 ```
 
+## Secrets in an R dump
+
+`dump.frames()` keeps a copy of every frame on the call stack for post-mortem
+debugging. Any secret a frame holds, such as the value of `secret_get()` in a
+local variable, is in that copy. It reaches disk only with
+`dump.frames(to.file = TRUE)`, which writes `last.dump.rda` (or the `dumpto`
+name) into the working directory. With `include.GlobalEnv = TRUE` the file also
+holds the global environment, where a job script usually keeps its keys.
+secretsR's own cache is not written: the frames reach it only through the
+package namespace, which R saves by name, not by content.
+
+`options(error = dump.frames)` keeps the dump in memory, and `Rscript` never
+saves the workspace, so a scheduled job does not write one. Do not use
+`dump.frames(to.file = TRUE)` in code that reads secrets. A dump file that was
+written anyway holds secrets: treat it like a key file and delete it.
+
 ## Development
 
 ```r

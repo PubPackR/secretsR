@@ -125,6 +125,10 @@ secretsR_token_stale <- function() {
 #' message here sends the reader to the key or the login, which Google never got
 #' to check.
 #'
+#' A gcloud login passed through GOOGLE_APPLICATION_CREDENTIALS (type
+#' authorized_user) gets the login advice. Every other type keeps the key and
+#' clock advice of the last branch, which is written for a service-account key.
+#'
 #' @param network_failure The kind of network failure the credential functions
 #'   recorded (secretsR_record_network_failure()), or NULL if none did.
 #' @return A character message. Never contains key contents.
@@ -164,6 +168,17 @@ secretsR_no_credentials_message <- function(network_failure = NULL) {
   parsed <- tryCatch(jsonlite::fromJSON(gac), error = function(e) NULL)  # nolint: silent_error_handler_linter.
   if (is.null(parsed) || is.null(parsed$type)) {
     return(sprintf("GOOGLE_APPLICATION_CREDENTIALS '%s' is readable but is not valid service-account key JSON.", gac))
+  }
+  # Whatever made token_fetch() return NULL for a gcloud login, the cure is a new
+  # login, and Google may never have seen the file. The key and clock advice below
+  # would send the reader the wrong way.
+  if (identical(parsed$type, "authorized_user")) {
+    return(paste(
+      sprintf("the gcloud login in GOOGLE_APPLICATION_CREDENTIALS ('%s') gave no access token.", gac),
+      "It has expired, was revoked, or the file is incomplete.",
+      "On a laptop run: gcloud auth application-default login",
+      sep = "\n"
+    ))
   }
   template <- paste(
     "the service-account key at '%s' was rejected by Google.",
